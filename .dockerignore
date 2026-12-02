@@ -1,0 +1,7 @@
+.git
+.env
+.env.*
+*.log
+target
+outputs
+backend_TCG

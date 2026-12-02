@@ -1,50 +1,61 @@
 # Backend TCG
 
-API REST para el catálogo y las operaciones de una tienda de cartas TCG. Está construida con Java 21, Spring Boot, Spring MVC, Spring Data JPA y MySQL.
+API REST para el catálogo y las operaciones de una tienda de cartas TCG. Está construida con Java 21, Spring Boot, Spring MVC, Spring Data JPA y PostgreSQL. La base de datos de producción está alojada en Neon.
 
 ## Requisitos
 
 - Java 21.
-- Docker con Docker Compose para ejecutar MySQL.
-- El repositorio de referencia `TCG_PROJECT_MAGIC_EVOLVED`, que contiene el `docker-compose.yml` y el SQL inicial de la base de datos.
+- Maven Wrapper incluido en el repositorio.
+- Una base PostgreSQL con el esquema del proyecto. Para producción se usa Neon.
+- Docker para construir y ejecutar el backend en Render con el `Dockerfile` incluido.
 
-## Iniciar la base de datos
+## Configurar Neon y ejecutar localmente
 
-En el repositorio de referencia, entra a `database/`, crea el archivo `.env` a partir de `.env.example` y configura las contraseñas de MySQL:
-
-```powershell
-Copy-Item .env.example .env
-```
-
-Luego inicia el contenedor:
+La aplicación lee la conexión desde variables de entorno. La URL JDBC y el usuario tienen valores predeterminados para la base Neon configurada en `application.properties`; define la contraseña localmente y no la guardes en el repositorio.
 
 ```powershell
-docker compose up -d
-```
-
-El servicio publica MySQL en `localhost:3307` y crea la base `tcg_poke_magic`. El usuario de aplicación es `tcg_app`. El SQL de `database/init/` se ejecuta al inicializar un volumen de base de datos nuevo.
-
-> El archivo `.env` lo utiliza Docker Compose; Spring Boot no lo carga automáticamente. No guardes contraseñas reales en este README ni en archivos versionados.
-
-## Configurar y ejecutar el backend
-
-Desde la raíz de este proyecto, define `DB_PASSWORD` con el mismo valor que `MYSQL_PASSWORD` en el `.env` de la base de datos. La URL y el usuario ya tienen valores predeterminados para el contenedor del proyecto; puedes reemplazarlos con `DB_URL` y `DB_USERNAME` si hace falta.
-
-En PowerShell:
-
-```powershell
-$env:DB_PASSWORD = "<valor de MYSQL_PASSWORD>"
+$env:DB_PASSWORD = "<contraseña actual de Neon>"
+$env:JWT_SECRET = "<secreto largo y aleatorio>"
 .\mvnw.cmd spring-boot:run
 ```
+
+Para conectarte a otra base, también puedes definir `DB_URL` y `DB_USERNAME`. `DB_URL` debe tener formato JDBC de PostgreSQL, por ejemplo `jdbc:postgresql://<host>:5432/<base>?sslmode=require`.
 
 En Linux/macOS:
 
 ```bash
-export DB_PASSWORD="<valor de MYSQL_PASSWORD>"
+export DB_PASSWORD="<contraseña actual de Neon>"
+export JWT_SECRET="<secreto largo y aleatorio>"
 ./mvnw spring-boot:run
 ```
 
-La aplicación valida las tablas existentes al iniciar (`spring.jpa.hibernate.ddl-auto=validate`); no crea ni modifica el esquema. La conexión se configura en `src/main/resources/application.properties`.
+La aplicación valida las tablas existentes al iniciar (`spring.jpa.hibernate.ddl-auto=validate`); no crea ni modifica el esquema. El esquema PostgreSQL debe estar desplegado previamente en Neon. La conexión y el puerto se configuran en `src/main/resources/application.properties`.
+
+## Desplegar en Render
+
+El `Dockerfile` compila el proyecto con Java 21 y ejecuta el JAR como servicio web. Para desplegarlo:
+
+1. Sube este repositorio a GitHub junto con `Dockerfile` y los cambios de configuración.
+2. En Render, selecciona **New → Web Service** y conecta el repositorio y la rama del backend.
+3. Selecciona **Docker** como runtime. Deja el directorio raíz vacío si `pom.xml` y `Dockerfile` están en la raíz del repositorio.
+4. En **Environment**, configura:
+
+   | Variable | Valor |
+   |---|---|
+   | `DB_URL` | URL JDBC de Neon con `sslmode=require` y `channelBinding=require` |
+   | `DB_USERNAME` | Usuario de la base Neon |
+   | `DB_PASSWORD` | Contraseña vigente de Neon, guardada como secreto |
+   | `JWT_SECRET` | Secreto largo y aleatorio para firmar los tokens |
+   | `CORS_ALLOWED_ORIGINS` | URL del frontend, por ejemplo `https://tu-frontend.vercel.app` |
+
+5. Opcionalmente, define `/api/productos` como ruta de health check; es un endpoint GET público.
+6. Crea el servicio y revisa los logs del primer despliegue. Render entregará una URL como `https://<servicio>.onrender.com`.
+
+El servicio escucha en la variable `PORT` que Render proporciona (el valor local predeterminado es `10000`). Cuando termine el despliegue, comprueba la API en `https://<servicio>.onrender.com/api/productos` y configura el frontend para llamar a esa URL.
+
+> En el plan gratuito, Render suspende el servicio tras 15 minutos sin tráfico; la siguiente solicitud puede tardar cerca de un minuto mientras vuelve a iniciar. Ese plan sirve para pruebas y demostraciones, pero no mantiene el backend activo continuamente.
+
+No incluyas contraseñas, `JWT_SECRET` ni otros secretos en el README, el `Dockerfile` o archivos versionados. Configúralos como variables secretas en Render.
 
 ## Endpoints
 
@@ -145,7 +156,7 @@ Los errores de la API usan un objeto JSON con fecha, código HTTP, mensaje, ruta
 La dependencia de Springdoc está incluida. Con la aplicación iniciada, la interfaz Swagger está en:
 
 ```text
-http://localhost:8080/swagger-ui/index.html
+http://localhost:10000/swagger-ui/index.html
 ```
 
 Ejecuta las pruebas con:
@@ -154,11 +165,11 @@ Ejecuta las pruebas con:
 .\mvnw.cmd test
 ```
 
-Por ahora la prueba existente solo verifica la carga del contexto y requiere que la conexión a MySQL esté disponible, porque Hibernate valida el esquema al iniciar.
+Por ahora la prueba existente solo verifica la carga del contexto y requiere que PostgreSQL esté disponible y contenga el esquema que Hibernate valida al iniciar.
 
 ## Estado y pendientes conocidos
 
-- Spring Security está incluido, pero todavía no hay login/JWT ni autorización propia por rol. La seguridad predeterminada de Spring Boot puede exigir autenticación; todavía no hay reglas que limiten las rutas a `ADMIN` o al dueño del pedido.
-- `GET /api/pedidos` devuelve la lista completa y las rutas de usuarios no están filtradas por el usuario autenticado. No se deben exponer a usuarios finales hasta implementar autorización y aislamiento por propietario.
-- No hay configuración CORS específica para el frontend ni paginación/filtros de listados.
-- El esquema inicial se mantiene en el proyecto de referencia; todavía no hay migraciones versionadas propias del backend.
+- El backend incluye login y JWT. Los productos GET son públicos; las operaciones administrativas y de pedidos están protegidas según las reglas de `SecurityConfig`.
+- `GET /api/pedidos` está restringido a `ADMIN`; no hay una ruta para que un cliente consulte únicamente sus propios pedidos.
+- CORS se configura con `CORS_ALLOWED_ORIGINS`; actualiza ese valor al dominio desplegado del frontend.
+- El esquema inicial se mantiene en el proyecto frontend/referencia; el backend valida el esquema, pero todavía no gestiona migraciones versionadas.
